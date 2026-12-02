@@ -24,7 +24,7 @@ import org.hibernate.type.Type;
  * The type and its options come from the translated openjpa.Sequence property (idcompat.system.*).
  * The id is assigned inside persist(), as with OpenJPA, so "persist early to get the id" keeps working.
  */
-public class OpenJpaSystemGenerator implements IdentifierGenerator {
+public class OpenJpaSystemGenerator implements IdentifierGenerator, SharedIdSource {
 
     private Class<?> idType;
     private IdBlocks.Allocator allocator;
@@ -40,7 +40,7 @@ public class OpenJpaSystemGenerator implements IdentifierGenerator {
         long initial = Long.parseLong(CompatSettings.get(s, CompatSettings.SYSTEM + "initial-value", "1"));
         switch (kind) {
             case "table":
-                allocator = IdBlocks.allocator(new IdBlocks.TableSource(
+                allocator = IdBlocks.allocator(serviceRegistry, new IdBlocks.TableSource(
                         IdBlocks.qualify(schema, CompatSettings.get(s, CompatSettings.SYSTEM + "table", "OPENJPA_SEQUENCE_TABLE")),
                         CompatSettings.get(s, CompatSettings.SYSTEM + "pk-column", "ID"),
                         CompatSettings.get(s, CompatSettings.SYSTEM + "value-column", "SEQUENCE_VALUE"),
@@ -49,7 +49,7 @@ public class OpenJpaSystemGenerator implements IdentifierGenerator {
             case "class-table": {
                 boolean aliases = Boolean.parseBoolean(CompatSettings.get(s, CompatSettings.SYSTEM + "use-aliases", "false"));
                 String pk = aliases ? params.getProperty(IdentifierGenerator.JPA_ENTITY_NAME) : params.getProperty(IdentifierGenerator.ENTITY_NAME);
-                allocator = IdBlocks.allocator(new IdBlocks.TableSource(
+                allocator = IdBlocks.allocator(serviceRegistry, new IdBlocks.TableSource(
                         IdBlocks.qualify(schema, CompatSettings.get(s, CompatSettings.SYSTEM + "table", "OPENJPA_SEQUENCES_TABLE")),
                         CompatSettings.get(s, CompatSettings.SYSTEM + "pk-column", "ID"),
                         CompatSettings.get(s, CompatSettings.SYSTEM + "value-column", "SEQUENCE_VALUE"),
@@ -57,7 +57,7 @@ public class OpenJpaSystemGenerator implements IdentifierGenerator {
                 break;
             }
             case "native":
-                allocator = IdBlocks.allocator(new IdBlocks.SequenceSource(
+                allocator = IdBlocks.allocator(serviceRegistry, new IdBlocks.SequenceSource(
                         CompatSettings.get(s, CompatSettings.SYSTEM + "sequence", "OPENJPA_SEQUENCE"), schema));
                 break;
             case "time":
@@ -72,5 +72,10 @@ public class OpenJpaSystemGenerator implements IdentifierGenerator {
     public Serializable generate(SharedSessionContractImplementor session, Object object) throws HibernateException {
         long id = time ? IdBlocks.TimeSource.next() : allocator.next(session);
         return IdBlocks.convert(id, idType);
+    }
+
+    @Override
+    public String idSourceKey() {
+        return time ? "time" : allocator.key();
     }
 }

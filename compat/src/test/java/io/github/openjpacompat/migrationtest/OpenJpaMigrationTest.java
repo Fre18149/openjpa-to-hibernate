@@ -122,6 +122,9 @@ class OpenJpaMigrationTest {
             try {
                 em.getTransaction().begin();
                 SessionImplementor session = em.unwrap(SessionImplementor.class);
+                // group the entities by the database object their ids come from: a global sequence (or OpenJPA's
+                // system sequence) shared by many entities must continue above the highest id of ALL of them
+                java.util.Map<String, List<EntityPersister>> bySource = new java.util.LinkedHashMap<String, List<EntityPersister>>();
                 for (EntityPersister p : sf.getMetamodel().entityPersisters().values()) {
                     if (!p.getEntityName().equals(p.getRootEntityName()) || p.getIdentifierPropertyName() == null) {
                         continue;
@@ -132,16 +135,37 @@ class OpenJpaMigrationTest {
                             || g.getClass().getName().contains("Assigned") || g.getClass().getName().contains("Foreign")) {
                         continue;
                     }
+                    String source = sourceKey(g, p);
+                    if (!bySource.containsKey(source)) {
+                        bySource.put(source, new ArrayList<EntityPersister>());
+                    }
+                    bySource.get(source).add(p);
+                    String increment = incrementMismatch(g, session);
+                    if (increment != null) {
+                        problems.add(p.getEntityName() + ": " + increment);
+                    }
+                }
+                for (java.util.Map.Entry<String, List<EntityPersister>> e : bySource.entrySet()) {
+                    long max = Long.MIN_VALUE;
+                    String maxEntity = null;
                     try {
-                        Object max = em.createQuery("select max(e." + p.getIdentifierPropertyName() + ") from " + p.getEntityName() + " e")
-                                .getSingleResult();
-                        Serializable next = g.generate(session, null);
-                        if (max != null && next != null && ((Number) next).longValue() <= ((Number) max).longValue()) {
-                            problems.add(p.getEntityName() + ": generator " + g.getClass().getSimpleName() + " returns " + next
-                                    + " but max(id) is " + max);
+                        for (EntityPersister p : e.getValue()) {
+                            Object m = em.createQuery("select max(e." + p.getIdentifierPropertyName() + ") from " + p.getEntityName() + " e")
+                                    .getSingleResult();
+                            if (m != null && ((Number) m).longValue() > max) {
+                                max = ((Number) m).longValue();
+                                maxEntity = p.getEntityName();
+                            }
                         }
-                    } catch (RuntimeException e) {
-                        problems.add(p.getEntityName() + ": " + e);
+                        for (EntityPersister p : e.getValue()) {
+                            Serializable next = p.getIdentifierGenerator().generate(session, null);
+                            if (maxEntity != null && next != null && ((Number) next).longValue() <= max) {
+                                problems.add(p.getEntityName() + ": next id " + next + " from " + e.getKey() + " is not above max(id) " + max
+                                        + " of " + maxEntity + (e.getValue().size() > 1 ? " (" + e.getValue().size() + " entities share this source)" : ""));
+                            }
+                        }
+                    } catch (RuntimeException ex) {
+                        problems.add(e.getKey() + ": " + rootMessage(ex));
                     }
                 }
             } finally {
@@ -246,6 +270,48 @@ class OpenJpaMigrationTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** Database object the ids come from (compat generators report it; Hibernate's sequence generator by sequence name). */
+    static String sourceKey(IdentifierGenerator g, EntityPersister p) {
+        if (g instanceof io.github.openjpacompat.SharedIdSource) {
+            return ((io.github.openjpacompat.SharedIdSource) g).idSourceKey();
+        }
+        if (g instanceof org.hibernate.id.enhanced.SequenceStyleGenerator) {
+            return "seq:" + ((org.hibernate.id.enhanced.SequenceStyleGenerator) g).getDatabaseStructure().getName().toUpperCase(Locale.ROOT);
+        }
+        return "entity:" + p.getEntityName();
+    }
+
+    /**
+     * Hibernate's own sequence generator (left for generators declared in orm.xml) hands out blocks of allocationSize
+     * from each nextval. Unless the sequence's INCREMENT is the same, blocks of different JVMs/entities overlap.
+     */
+    static String incrementMismatch(IdentifierGenerator g, SessionImplementor session) {
+        if (!(g instanceof org.hibernate.id.enhanced.SequenceStyleGenerator)) {
+            return null;
+        }
+        org.hibernate.id.enhanced.SequenceStyleGenerator s = (org.hibernate.id.enhanced.SequenceStyleGenerator) g;
+        int size = s.getDatabaseStructure().getIncrementSize();
+        if (size <= 1) {
+            return null;
+        }
+        String name = s.getDatabaseStructure().getName();
+        String simple = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : name;
+        for (String sql : new String[] {"select INCREMENT from SYSCAT.SEQUENCES where SEQNAME = ?",
+                "select INCREMENT from INFORMATION_SCHEMA.SEQUENCES where upper(SEQUENCE_NAME) = ?"}) {
+            try {
+                List<?> r = session.createNativeQuery(sql).setParameter(1, simple.toUpperCase(Locale.ROOT)).getResultList();
+                if (!r.isEmpty()) {
+                    long inc = Long.parseLong(String.valueOf(r.get(0)).trim());
+                    return inc == size ? null : "sequence " + name + " has INCREMENT " + inc + " but allocationSize is " + size
+                            + " -> overlapping id blocks; set allocationSize = " + inc;
+                }
+            } catch (RuntimeException notThisDatabase) {
+                // try the next catalog
+            }
+        }
+        return null;
+    }
 
     private static boolean isNumeric(Class<?> c) {
         return Number.class.isAssignableFrom(c) || c == long.class || c == int.class || c == short.class;

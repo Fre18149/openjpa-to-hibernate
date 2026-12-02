@@ -50,7 +50,38 @@ public class CompatHibernatePersistenceProvider extends HibernatePersistenceProv
     }
 
     private static PersistenceUnitInfo translate(PersistenceUnitInfo info) {
-        return new TranslatedPersistenceUnitInfo(info, OpenJpaPropertyTranslator.translate(info.getProperties()));
+        return new TranslatedPersistenceUnitInfo(info, OpenJpaPropertyTranslator.translate(info.getProperties()), managedClassesAndPackages(info));
+    }
+
+    /**
+     * Like Spring's SpringHibernateJpaPersistenceProvider: hand the scanned package names (package-info.java) to
+     * Hibernate as well, so package-level annotations - e.g. a global @SequenceGenerator / @GenericGenerator,
+     * @NamedQuery, @TypeDef, @FilterDef - are not lost.
+     */
+    private static List<String> managedClassesAndPackages(PersistenceUnitInfo info) {
+        List<String> merged = new java.util.ArrayList<String>(info.getManagedClassNames());
+        if (info instanceof org.springframework.orm.jpa.persistenceunit.SmartPersistenceUnitInfo) {
+            for (String pkg : ((org.springframework.orm.jpa.persistenceunit.SmartPersistenceUnitInfo) info).getManagedPackages()) {
+                if (!merged.contains(pkg)) {
+                    merged.add(pkg);
+                }
+            }
+        }
+        // OpenJPA also honoured package annotations of listed classes (persistence.xml <class> lists): add those packages
+        ClassLoader cl = info.getClassLoader() != null ? info.getClassLoader() : CompatHibernatePersistenceProvider.class.getClassLoader();
+        for (String cls : info.getManagedClassNames()) {
+            int dot = cls.lastIndexOf('.');
+            String pkg = dot > 0 ? cls.substring(0, dot) : null;
+            if (pkg != null && !merged.contains(pkg)) {
+                try {
+                    Class.forName(pkg + ".package-info", false, cl);
+                    merged.add(pkg);
+                } catch (ClassNotFoundException | LinkageError noPackageInfo) {
+                    // nothing declared at package level
+                }
+            }
+        }
+        return merged;
     }
 
     private static Map<String, Object> prepare(PersistenceUnitInfo info, Map<?, ?> properties) {
@@ -65,10 +96,12 @@ public class CompatHibernatePersistenceProvider extends HibernatePersistenceProv
     static final class TranslatedPersistenceUnitInfo implements PersistenceUnitInfo {
         private final PersistenceUnitInfo d;
         private final Properties props;
+        private final List<String> managed;
 
-        TranslatedPersistenceUnitInfo(PersistenceUnitInfo d, Properties props) {
+        TranslatedPersistenceUnitInfo(PersistenceUnitInfo d, Properties props, List<String> managed) {
             this.d = d;
             this.props = props;
+            this.managed = managed;
         }
 
         @Override public String getPersistenceUnitName() { return d.getPersistenceUnitName(); }
@@ -79,7 +112,7 @@ public class CompatHibernatePersistenceProvider extends HibernatePersistenceProv
         @Override public List<String> getMappingFileNames() { return d.getMappingFileNames(); }
         @Override public List<URL> getJarFileUrls() { return d.getJarFileUrls(); }
         @Override public URL getPersistenceUnitRootUrl() { return d.getPersistenceUnitRootUrl(); }
-        @Override public List<String> getManagedClassNames() { return d.getManagedClassNames(); }
+        @Override public List<String> getManagedClassNames() { return managed; }
         @Override public boolean excludeUnlistedClasses() { return d.excludeUnlistedClasses(); }
         @Override public SharedCacheMode getSharedCacheMode() { return d.getSharedCacheMode(); }
         @Override public ValidationMode getValidationMode() { return d.getValidationMode(); }

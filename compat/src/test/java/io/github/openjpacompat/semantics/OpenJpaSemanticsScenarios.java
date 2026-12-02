@@ -14,6 +14,7 @@ public class OpenJpaSemanticsScenarios {
     static int pass, fail;
     static EntityManagerFactory emf;
     static String mode;
+    static DataSource dataSource;
 
     public static void main(String[] args) {
         runAll("plain");
@@ -48,6 +49,12 @@ public class OpenJpaSemanticsScenarios {
             run("R5 flush failure rolls back cleanly", OpenJpaSemanticsScenarios::r5);
             run("R6 JPQL bulk update/delete", OpenJpaSemanticsScenarios::r6);
             run("R7 query result list contains real classes", OpenJpaSemanticsScenarios::r7);
+            run("G1 global DB sequence shared by 2 entities + concurrent OpenJPA instance", OpenJpaSemanticsScenarios::g1);
+            run("G2 OpenJPA system sequence table shared by 2 entities + concurrent OpenJPA instance", OpenJpaSemanticsScenarios::g2);
+            run("G3 global sequence via @MappedSuperclass base entity", OpenJpaSemanticsScenarios::g3);
+            run("G4 global generator declared once, referenced by name", OpenJpaSemanticsScenarios::g4);
+            run("G5 all entities on GLOBAL_SEQ draw from ONE shared block", OpenJpaSemanticsScenarios::g5);
+            run("G6 package-level global generator (package-info.java), classes listed without packages", OpenJpaSemanticsScenarios::g6);
             emf.close();
             System.out.println("---- " + m + ": " + pass + " passed, " + fail + " failed");
         }
@@ -283,16 +290,102 @@ public class OpenJpaSemanticsScenarios {
         check(docs.get(0).getClass() == Doc.class, "query returned " + docs.get(0).getClass().getName());
     }
 
+    // ------------------------------------------------------------------ global id sources
+    /** Simulated OpenJPA instance on another JVM: reserves a block straight from the database. */
+    interface External { long[] reserve() throws Exception; }
+
+    static void interleaved(EntityManager em, External openJpa, java.util.function.Supplier<Object> a, java.util.function.Supplier<Object> b) throws Exception {
+        Set<Long> ids = new HashSet<>();
+        List<long[]> foreign = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            Object e = (i % 2 == 0 ? a : b).get();
+            em.persist(e);
+            Long id = (Long) em.getEntityManagerFactory().getPersistenceUnitUtil().getIdentifier(e);
+            check(id != null, "no id inside persist()");
+            check(ids.add(id), "duplicate id " + id + " across entities");
+            if (i % 3 == 0) foreign.add(openJpa.reserve());
+        }
+        em.flush();
+        for (long id : ids) for (long[] f : foreign) check(id < f[0] || id >= f[0] + f[1], "id " + id + " lies in a block reserved by the other instance " + Arrays.toString(f));
+    }
+
+    static void g1(EntityManager em) throws Exception {
+        interleaved(em, () -> {
+            try (java.sql.Connection c = dataSource.getConnection(); java.sql.ResultSet rs = c.createStatement().executeQuery("VALUES NEXT VALUE FOR GLOBAL_SEQ")) {
+                rs.next(); return new long[] {rs.getLong(1), 5};     // OpenJPA uses [nextval, nextval + INCREMENT)
+            }
+        }, () -> { GlobalA x = new GlobalA(); x.text = "a"; return x; }, () -> { GlobalB x = new GlobalB(); x.text = "b"; return x; });
+    }
+
+    static External globalSeq() {
+        return () -> {
+            try (java.sql.Connection c = dataSource.getConnection(); java.sql.ResultSet rs = c.createStatement().executeQuery("VALUES NEXT VALUE FOR GLOBAL_SEQ")) {
+                rs.next(); return new long[] {rs.getLong(1), 5};
+            }
+        };
+    }
+
+    static void g3(EntityManager em) throws Exception {
+        interleaved(em, globalSeq(), () -> { SubA x = new SubA(); x.text = "a"; return x; }, () -> { SubB x = new SubB(); x.text = "b"; return x; });
+    }
+
+    static void g4(EntityManager em) throws Exception {
+        interleaved(em, globalSeq(), () -> { NamedOwner x = new NamedOwner(); x.text = "a"; return x; }, () -> { NamedUser x = new NamedUser(); x.text = "b"; return x; });
+    }
+
+    /** Without the external instance, consecutive persists of different entities get consecutive ids from one block. */
+    static void g5(EntityManager em) {
+        GlobalA a = new GlobalA(); em.persist(a);
+        SubA s = new SubA(); em.persist(s);
+        NamedUser n = new NamedUser(); em.persist(n);
+        check(s.id == a.id + 1 || s.id > a.id, "ids: " + a.id + ", " + s.id + ", " + n.id);
+        String k1 = key(em, GlobalA.class), k2 = key(em, SubA.class), k3 = key(em, NamedUser.class);
+        check(k1.equals(k2) && k2.equals(k3), "different id sources: " + k1 + " / " + k2 + " / " + k3);
+    }
+
+    static void g6(EntityManager em) throws Exception {
+        interleaved(em, globalSeq(), () -> { PkgUser x = new PkgUser(); x.text = "p"; return x; }, () -> { GlobalA x = new GlobalA(); x.text = "a"; return x; });
+        check(key(em, PkgUser.class).equals(key(em, GlobalA.class)), "package-level generator not applied");
+    }
+
+    static String key(EntityManager em, Class<?> c) {
+        org.hibernate.engine.spi.SessionFactoryImplementor sf = em.getEntityManagerFactory().unwrap(org.hibernate.engine.spi.SessionFactoryImplementor.class);
+        return ((io.github.openjpacompat.SharedIdSource) sf.getMetamodel().entityPersister(c).getIdentifierGenerator()).idSourceKey();
+    }
+
+    static void g2(EntityManager em) throws Exception {
+        interleaved(em, () -> {
+            try (java.sql.Connection c = dataSource.getConnection()) {
+                while (true) {
+                    long cur;
+                    try (java.sql.ResultSet rs = c.createStatement().executeQuery("SELECT SEQUENCE_VALUE FROM OPENJPA_SEQUENCE_TABLE WHERE ID = 0")) { rs.next(); cur = rs.getLong(1); }
+                    if (c.createStatement().executeUpdate("UPDATE OPENJPA_SEQUENCE_TABLE SET SEQUENCE_VALUE = " + (cur + 50) + " WHERE ID = 0 AND SEQUENCE_VALUE = " + cur) == 1)
+                        return new long[] {cur, 50};               // OpenJPA TableJDBCSeq: [cur, cur + 50)
+                }
+            }
+        }, () -> { SysA x = new SysA(); x.text = "a"; return x; }, () -> { SysB x = new SysB(); x.text = "b"; return x; });
+    }
+
     // ------------------------------------------------------------------ bootstrap
     static EntityManagerFactory build(boolean compat, String db) {
         org.h2.jdbcx.JdbcDataSource ds = new org.h2.jdbcx.JdbcDataSource();
         ds.setURL("jdbc:h2:mem:" + db + ";DB_CLOSE_DELAY=-1");
+        dataSource = ds;
+        try (java.sql.Connection c = ds.getConnection()) {   // objects that exist in an OpenJPA database already
+            c.createStatement().execute("CREATE SEQUENCE IF NOT EXISTS GLOBAL_SEQ START WITH 1000 INCREMENT BY 5");
+            c.createStatement().execute("CREATE TABLE IF NOT EXISTS OPENJPA_SEQUENCE_TABLE (ID SMALLINT PRIMARY KEY, SEQUENCE_VALUE BIGINT)");
+            c.createStatement().execute("MERGE INTO OPENJPA_SEQUENCE_TABLE KEY (ID) VALUES (0, 5000)");
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
         Properties props = new Properties();
         props.put("hibernate.dialect", "org.hibernate.dialect.H2Dialect");
         props.put("hibernate.hbm2ddl.auto", "create");
         props.put("hibernate.session_factory.statement_inspector", Sql.class.getName());
         props.put("idcompat.enabled", Boolean.toString(compat));
-        PersistenceUnitInfo pui = new Pui(ds, props, Arrays.asList(Parent.class.getName(), Child.class.getName(), Tag.class.getName(), Note.class.getName(), Doc.class.getName(), Line.class.getName()));
+        PersistenceUnitInfo pui = new Pui(ds, props, Arrays.asList(Parent.class.getName(), Child.class.getName(), Tag.class.getName(), Note.class.getName(), Doc.class.getName(), Line.class.getName(),
+                GlobalA.class.getName(), GlobalB.class.getName(), SysA.class.getName(), SysB.class.getName(),
+                SubA.class.getName(), SubB.class.getName(), NamedOwner.class.getName(), NamedUser.class.getName(), PkgUser.class.getName()));
         Map<String, Object> map = new HashMap<>();
         PersistenceProvider p = compat ? new io.github.openjpacompat.CompatHibernatePersistenceProvider() : new org.hibernate.jpa.HibernatePersistenceProvider();
         return p.createContainerEntityManagerFactory(pui, map);

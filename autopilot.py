@@ -1208,8 +1208,9 @@ def build_plan(root: Path, compat_package: Optional[str] = None, compat_module: 
     for p, jf in java_files.items():
         before = jf.src
         if "openjpa" not in before.lower() and not ENTITY_RE.search(jf.masked) and "createQuery" not in before \
-                and "@Query" not in before and "@NamedQuery" not in before and "OpenJpa" not in before:
-            continue
+                and "@Query" not in before and "@NamedQuery" not in before and "OpenJpa" not in before \
+                and "GeneratedValue" not in before and "Generator" not in before:
+            continue  # package-info.java / mapped superclasses with generators are processed too
         JavaTransformer(plan, proj, p, jf, cpkg, opts, generators).run()
         if jf.src != before:
             files[p] = (jf.src, files[p][1])
@@ -1218,6 +1219,39 @@ def build_plan(root: Path, compat_package: Optional[str] = None, compat_module: 
         if typ and typ[1] in ("OpenJpaVendorAdapter", "OpenJpaDialect") and "org.apache.openjpa" in plan.originals[p]:
             plan.deletions.add(p)
             plan.add("AUTO", "spring-vendor-adapter", p, 1, f"deleted project copy of Spring's {typ[1]} (replaced by Hibernate's)")
+
+    # ---- id sources (global sequences): which classes draw from which database object
+    sources: Dict[str, str] = {}
+    users: Dict[str, List[str]] = {}
+    for p, jf in java_files.items():
+        for a in jf.annotations():
+            if a.simple == "GenericGenerator":
+                name = unq(jf.arg(a, "name").value) if jf.arg(a, "name") else None
+                strat = unq(jf.arg(a, "strategy").value) if jf.arg(a, "strategy") else ""
+                text = jf.src[a.start:a.end]
+                seq = re.search(r'name\s*=\s*"sequence"\s*,\s*value\s*=\s*"([^"]+)"', text)
+                tab = re.search(r'name\s*=\s*"table"\s*,\s*value\s*=\s*"([^"]+)"', text)
+                pk = re.search(r'name\s*=\s*"pk-value"\s*,\s*value\s*=\s*"([^"]+)"', text)
+                if strat.endswith("OpenJpaSystemGenerator"):
+                    sources[name] = "OpenJPA system sequence (openjpa.Sequence)"
+                elif strat.endswith("OpenJpaSequenceGenerator") and seq:
+                    sources[name] = f"DB sequence {seq.group(1).upper()}"
+                elif strat.endswith("OpenJpaTableGenerator") and tab:
+                    sources[name] = f"table {tab.group(1).upper()} row {pk.group(1) if pk else '?'}"
+    for p, jf in java_files.items():
+        typ = jf.primary_type()
+        for a in jf.annotations():
+            if a.simple == "GeneratedValue" and jf.arg(a, "generator"):
+                src_name = sources.get(unq(jf.arg(a, "generator").value))
+                if src_name and typ:
+                    users.setdefault(src_name, []).append(typ[1])
+    plan.state["idSources"] = {k: sorted(set(v)) for k, v in users.items()}
+    for src_name, classes in plan.state["idSources"].items():
+        if len(classes) > 1:
+            plan.add("RUNTIME", "id-shared-source", root / "pom.xml", 1,
+                     f"{src_name} is shared by {len(classes)} classes ({', '.join(classes[:8])}{', ...' if len(classes) > 8 else ''}): one block "
+                     "allocator per EntityManagerFactory, blocks never overlap with OpenJPA instances; OpenJpaMigrationTest checks the next id is "
+                     "above the highest id of all of them")
 
     # ---- other text files
     for p, (txt, enc) in list(files.items()):

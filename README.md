@@ -55,6 +55,24 @@ Requirements: Python 3.8+ (standard library only), Maven, git. Nothing else is i
 | `-javaagent:…openjpa…` in Dockerfiles and scripts | removed |
 | `openjpa.*` properties (persistence.xml, application.properties, vendor-property maps) | left in place and translated at runtime. Settings that cannot be reproduced (pessimistic lock manager, JTA, mapping-changing `MappingDefaults`) stop the startup with a clear message. |
 
+### Global ID sequence (one sequence for all entities)
+A global sequence is fully supported, whichever way it is declared:
+- `@GeneratedValue` / `AUTO` everywhere (OpenJPA's system sequence, table or `native(Sequence=…)`)
+- one `@SequenceGenerator` / `@TableGenerator` declared once and referenced by name from all entities
+- a `@MappedSuperclass` base entity that carries `@Id` and the generator
+- a package-level generator in `package-info.java`
+
+What Hibernate gets wrong without the kit, and what the kit does instead:
+
+| Risk with plain Hibernate | With the kit |
+|---|---|
+| every entity gets its own generator and block cache; with `pooled` and `allocationSize` ≠ DB `INCREMENT`, the blocks of different entities and JVMs overlap, causing **duplicate keys across entities** | one allocator per sequence **per EntityManagerFactory**, shared by all entities (like OpenJPA's single system sequence). The block size is the sequence's real `INCREMENT`, so blocks never overlap with each other or with OpenJPA instances during a rolling deployment. |
+| `AUTO` silently switches to `hibernate_sequence` | `AUTO` keeps using OpenJPA's sequence table or sequence |
+| package-level generators are ignored unless the package is registered | package-info packages are always passed to Hibernate (Spring-scanned and listed classes) |
+| two persistence units or datasources with the same sequence name could share a block | allocators are scoped per factory, so a block is only used in the database it was reserved in |
+
+`migrate` lists every shared ID source and its entities in the plan (`id-shared-source`). The generated `OpenJpaMigrationTest` groups entities by ID source and checks that the next ID is above the highest existing ID of **all** entities on that source. It also checks that any remaining standard Hibernate sequence generator (e.g. from `orm.xml`) has `allocationSize` equal to the DB `INCREMENT`. `OpenJpaSemanticsTest` proves the sharing on real Hibernate (scenarios G1 to G6), including a simulated OpenJPA instance reserving blocks from the same sequence or table at the same time.
+
 ### Unproxying (`EntityManager.find` & co.)
 OpenJPA hands out real entity instances. Hibernate uses proxies, which differ in `getClass()`, `instanceof` checks on subclasses, reflection and JSON. Three things together reproduce OpenJPA's behaviour:
 1. **Build-time enhancement** (`hibernate-enhance-maven-plugin`, the counterpart of OpenJPA's enhancer) with `allow_enhancement_as_proxy` and `@LazyToOne(NO_PROXY)` on lazy to-one relations: lazy references are real instances of the real class.
@@ -77,7 +95,7 @@ Hibernate writes differently from OpenJPA in several ways that break typical Ope
 | child persisted before its (not cascaded) parent | fine if the parent is persistent at flush | `TransientPropertyValueException` at `persist()` | **checked at flush** |
 | `@Column(nullable=false)` / `optional=false` violated | error at flush | error at `persist()` | **error at flush** |
 
-These are proven by `compat/src/test/.../semantics/OpenJpaSemanticsTest`. It runs 22 scenarios on the real Hibernate 5.6.15 runtime (H2 in memory), once on plain Hibernate (13 of them fail there, which documents the differences) and once with the compat layer (all 22 pass). The scenarios include regressions for `@Version`/optimistic locking, cascade ALL with orphan removal, collection changes, merging detached entities, rollback after a failed flush and JPQL bulk operations. Run it with `mvn -f compat/pom.xml verify`.
+These are proven by `compat/src/test/.../semantics/OpenJpaSemanticsTest`. It runs 28 scenarios on the real Hibernate 5.6.15 runtime (H2 in memory), once on plain Hibernate (14 of them fail there, which documents the differences) and once with the compat layer (all 28 pass). The scenarios include regressions for `@Version`/optimistic locking, cascade ALL with orphan removal, collection changes, merging detached entities, rollback after a failed flush and JPQL bulk operations. Run it with `mvn -f compat/pom.xml verify`.
 
 Each part can be switched off (`spring.jpa.properties.<key>=false`): `idcompat.identity.deferred-insert`, `idcompat.insert-final-state`, `idcompat.dynamic-update`, `idcompat.delete-order`, `idcompat.cancel-insert-delete`, `idcompat.persist.references-at-flush`, `idcompat.check-nullability`.
 

@@ -17,7 +17,7 @@ import org.hibernate.type.Type;
  * the stored value is the first id of the next free block. Parameters (from the rewritten annotation):
  * table, schema, pk-column, value-column, pk-value, allocate, initial-value.
  */
-public class OpenJpaTableGenerator implements IdentifierGenerator {
+public class OpenJpaTableGenerator implements IdentifierGenerator, SharedIdSource {
 
     private Class<?> idType;
     private IdBlocks.Allocator allocator;
@@ -27,7 +27,7 @@ public class OpenJpaTableGenerator implements IdentifierGenerator {
         Map<String, Object> s = serviceRegistry.getService(ConfigurationService.class).getSettings();
         idType = type.getReturnedClass();
         String schema = CompatSettings.get(params, s, "schema", "hibernate.default_schema", null);
-        allocator = IdBlocks.allocator(new IdBlocks.TableSource(
+        allocator = IdBlocks.allocator(serviceRegistry, new IdBlocks.TableSource(
                 IdBlocks.qualify(schema, params.getProperty("table", "OPENJPA_SEQUENCES_TABLE")),
                 params.getProperty("pk-column", "ID"),
                 params.getProperty("value-column", "SEQUENCE_VALUE"),
@@ -39,5 +39,10 @@ public class OpenJpaTableGenerator implements IdentifierGenerator {
     @Override
     public Serializable generate(SharedSessionContractImplementor session, Object object) throws HibernateException {
         return IdBlocks.convert(allocator.next(session), idType);
+    }
+
+    @Override
+    public String idSourceKey() {
+        return allocator.key();
     }
 }

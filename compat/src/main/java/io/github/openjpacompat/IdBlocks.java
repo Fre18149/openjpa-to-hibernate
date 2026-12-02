@@ -19,7 +19,12 @@ import org.hibernate.jdbc.AbstractReturningWork;
 /** Id block allocation shared by the OpenJPA-compatible generators (one block per sequence per JVM, like OpenJPA). */
 final class IdBlocks {
 
-    private static final Map<String, Allocator> ALLOCATORS = new ConcurrentHashMap<String, Allocator>();
+    /**
+     * One allocator per id source per EntityManagerFactory (the service registry identifies the factory being built),
+     * like OpenJPA's one system sequence per factory: all entities of a factory that share a sequence share its
+     * reserved block, while factories on other databases never hand out a block reserved elsewhere.
+     */
+    private static final Map<Object, Map<String, Allocator>> ALLOCATORS = new java.util.WeakHashMap<Object, Map<String, Allocator>>();
 
     private IdBlocks() {
     }
@@ -31,11 +36,19 @@ final class IdBlocks {
         String key();
     }
 
-    static Allocator allocator(Source source) {
-        Allocator a = ALLOCATORS.get(source.key());
+    static Allocator allocator(Object factoryScope, Source source) {
+        Map<String, Allocator> perFactory;
+        synchronized (ALLOCATORS) {
+            perFactory = ALLOCATORS.get(factoryScope);
+            if (perFactory == null) {
+                perFactory = new ConcurrentHashMap<String, Allocator>();
+                ALLOCATORS.put(factoryScope, perFactory);
+            }
+        }
+        Allocator a = perFactory.get(source.key());
         if (a == null) {
-            ALLOCATORS.putIfAbsent(source.key(), new Allocator(source));
-            a = ALLOCATORS.get(source.key());
+            perFactory.putIfAbsent(source.key(), new Allocator(source));
+            a = perFactory.get(source.key());
         }
         return a;
     }
@@ -47,6 +60,10 @@ final class IdBlocks {
 
         Allocator(Source source) {
             this.source = source;
+        }
+
+        String key() {
+            return source.key();
         }
 
         synchronized long next(SharedSessionContractImplementor session) {
@@ -196,7 +213,19 @@ final class IdBlocks {
                     }
                 }
             } catch (SQLException e) {
-                // not DB2 or no catalog access: one value per call is always safe
+                // not DB2: try the SQL-standard catalog below
+            }
+            try (PreparedStatement ps = c.prepareStatement(
+                    "SELECT INCREMENT FROM INFORMATION_SCHEMA.SEQUENCES WHERE UPPER(SEQUENCE_NAME) = ?")) {
+                ps.setString(1, name.toUpperCase(Locale.ROOT));
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        long inc = Long.parseLong(rs.getString(1).trim());
+                        return inc > 0 ? inc : 1;
+                    }
+                }
+            } catch (SQLException | RuntimeException e) {
+                // no catalog access: one value per call is always safe
             }
             return 1;
         }
