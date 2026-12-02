@@ -63,7 +63,13 @@ public class OpenJpaEntityManagerAdapter implements OpenJPAEntityManager {
         if (entity == null) {
             return null;
         }
-        return em.getEntityManagerFactory().getPersistenceUnitUtil().getIdentifier(entity);
+        Object id = em.getEntityManagerFactory().getPersistenceUnitUtil().getIdentifier(entity);
+        if ((id == null || id instanceof org.hibernate.action.internal.DelayedPostInsertIdentifier) && isPersistent(entity)
+                && io.github.openjpacompat.DeferredIdentityInserts.isPending(session(), Hibernate.unproxy(entity))) {
+            em.flush(); // like OpenJPA: the generated id is assigned by flushing
+            id = em.getEntityManagerFactory().getPersistenceUnitUtil().getIdentifier(entity);
+        }
+        return id;
     }
 
     @Override

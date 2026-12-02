@@ -737,6 +737,9 @@ class JavaTransformer:
                         gen = jf.arg(a, "generator")
                         gname = unq(gen.value) if gen else None
                         has_gg = any(x.simple == "GenericGenerator" for x in block)
+                        if strat == "IDENTITY":
+                            self.note("RUNTIME", "id-identity", a.start,
+                                      "IDENTITY: INSERT deferred to flush with the final state, id assigned then (OpenJPA semantics, compat layer)")
                         if gname is None and strat in ("AUTO", "SEQUENCE", "TABLE"):
                             jf.apply([(a.start, a.end, f"@GeneratedValue(generator = {q(SYSTEM_GEN)})" if a.name == "GeneratedValue"
                                        else f"@{a.name}(generator = {q(SYSTEM_GEN)})"),
@@ -1294,12 +1297,15 @@ def build_plan(root: Path, compat_package: Optional[str] = None, compat_module: 
         target = src_root / rel
         content = f.read_text(encoding="utf-8").replace(COMPAT_PKG, cpkg)
         files[target] = (content, "utf-8")
-    imports_file = cmod.dir / "src" / "main" / "resources" / "META-INF" / "spring" / "org.springframework.boot.autoconfigure.AutoConfiguration.imports"
-    line = f"{cpkg}.OpenJpaCompatAutoConfiguration"
-    cur = files.get(imports_file, (imports_file.read_text(encoding="utf-8") if imports_file.exists() else "", "utf-8"))[0]
-    if line not in cur:
-        files[imports_file] = ((cur.rstrip("\n") + "\n" if cur.strip() else "") + line + "\n", "utf-8")
-    plan.add("AUTO", "compat-layer", src_root, 1, f"compat layer -> {cpkg} (module {plan.state['compatModule']}), registered as auto-configuration")
+    res = cmod.dir / "src" / "main" / "resources" / "META-INF"
+    for reg_file, line in (
+            (res / "spring" / "org.springframework.boot.autoconfigure.AutoConfiguration.imports", f"{cpkg}.OpenJpaCompatAutoConfiguration"),
+            (res / "services" / "org.hibernate.integrator.spi.Integrator", f"{cpkg}.OpenJpaSemantics")):
+        cur = files.get(reg_file, (reg_file.read_text(encoding="utf-8") if reg_file.exists() else "", "utf-8"))[0]
+        if line not in cur:
+            files[reg_file] = ((cur.rstrip("\n") + "\n" if cur.strip() else "") + line + "\n", "utf-8")
+    plan.add("AUTO", "compat-layer", src_root, 1, f"compat layer -> {cpkg} (module {plan.state['compatModule']}), registered as "
+             "Spring Boot auto-configuration + Hibernate integrator (OpenJPA write semantics)")
 
     # ---- generated tests + extracted JPQL
     jpql = plan.state.pop("jpql", [])

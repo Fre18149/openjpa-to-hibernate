@@ -63,6 +63,24 @@ OpenJPA hands out real entity instances. Hibernate uses proxies, which differ in
 
 `getReference()` intentionally keeps returning a reference, as in OpenJPA. Switch the wrapper off with `spring.jpa.properties.idcompat.unproxy.enabled=false`.
 
+### Write semantics (persist, update, delete) like OpenJPA
+Hibernate writes differently from OpenJPA in several ways that break typical OpenJPA code. A Hibernate integrator (`OpenJpaSemantics`, registered automatically) changes each of them:
+
+| Situation | OpenJPA | Plain Hibernate 5.6 | With the compat layer |
+|---|---|---|---|
+| `persist()` early, set required fields afterwards, flush | one INSERT with the final values | fails at `persist()` (not-null check) or INSERTs old values plus an UPDATE | **one INSERT with the final values** |
+| IDENTITY id | INSERT at flush, id assigned then (`getObjectId()` flushes) | INSERT immediately at `persist()` | **INSERT at flush** (`getObjectId()` flushes) |
+| sequence/table id | assigned inside `persist()` | same | same |
+| UPDATE | only changed columns | all columns | **only changed columns** (dynamic update for every entity) |
+| `remove(parent)` before `remove(child)` | DELETEs ordered by foreign key | NULLs the child FK first, then deletes in call order (fails on NOT NULL FKs / DB2) | **DELETEs ordered by foreign key** |
+| `persist()` + `remove()` before flush | no SQL | INSERT + DELETE (fails if required fields are empty) | **no SQL** |
+| child persisted before its (not cascaded) parent | fine if the parent is persistent at flush | `TransientPropertyValueException` at `persist()` | **checked at flush** |
+| `@Column(nullable=false)` / `optional=false` violated | error at flush | error at `persist()` | **error at flush** |
+
+These are proven by `compat/src/test/.../semantics/OpenJpaSemanticsTest`. It runs 22 scenarios on the real Hibernate 5.6.15 runtime (H2 in memory), once on plain Hibernate (13 of them fail there, which documents the differences) and once with the compat layer (all 22 pass). The scenarios include regressions for `@Version`/optimistic locking, cascade ALL with orphan removal, collection changes, merging detached entities, rollback after a failed flush and JPQL bulk operations. Run it with `mvn -f compat/pom.xml verify`.
+
+Each part can be switched off (`spring.jpa.properties.<key>=false`): `idcompat.identity.deferred-insert`, `idcompat.insert-final-state`, `idcompat.dynamic-update`, `idcompat.delete-order`, `idcompat.cancel-insert-delete`, `idcompat.persist.references-at-flush`, `idcompat.check-nullability`.
+
 ### Runtime defaults that reproduce OpenJPA
 Applied automatically unless you set them yourself:
 - naming exactly as written (no camelCase → snake_case), with **catalog-aware resolution**: a name missing from DB2 is matched to OpenJPA's variant (`ORDER` → `ORDER0`, truncated names), and every substitution is logged
@@ -128,12 +146,13 @@ It binds to 127.0.0.1 only and uses a per-start token. Writing happens only afte
 - Remaining semantic differences, kept on purpose:
   - Unloaded lazy state of a detached entity returns data instead of `null`.
   - `evict()` refreshes the entity (skipped if it has pending changes).
-  - IDENTITY entities are inserted at `persist()`, so required columns must be set before that call.
+  - Not-null violations surface as Hibernate's `PropertyValueException` (Spring: `DataIntegrityViolationException`) instead of OpenJPA's `InvalidStateException`.
+  - The write-semantics integrator relies on Hibernate 5.6 internals (the action queue, one re-implemented listener branch). It is tested against 5.6.15, the version Spring Boot 2.7.18 manages. Re-run `OpenJpaSemanticsTest` when upgrading Hibernate.
   - Exceptions translated by Spring may be more specific (`DataIntegrityViolationException` instead of `JpaSystemException`).
 - Typical BLOCKERs: custom OpenJPA strategies/value handlers (`@Strategy`, `@Columns`, `MappingOverride`), OpenJPA's extended orm.xml schema, OpenJPA kernel APIs, a pessimistic lock manager, JTA.
 - Maven only (Gradle is reported, not rewritten). Needs Spring Boot auto-configuration.
 - The source parser is purpose-built (comments and strings are masked, edits are position-based), not a full Java compiler. Every run is shown as a diff first, and the build plus `verify` catch anything unusual.
-- The Java code was compiled against Hibernate 5.6.15 / Spring Boot 2.7.18 (`--release 8`), and the tool was run end to end on generated demo projects (`examples/make_demo_project.py`). It has not been run against a real DB2 here. That is exactly what the generated tests and `compare` do in your environment.
+- The Java code was compiled against Hibernate 5.6.15 / Spring Boot 2.7.18 (`--release 8`). The write semantics were tested on the real Hibernate runtime with H2, and the tool was run end to end on generated demo projects (`examples/make_demo_project.py`). It has not been run against a real DB2 or a full Spring Boot application context here. That is exactly what the generated tests and `compare` do in your environment.
 
 ## Layout
 ```

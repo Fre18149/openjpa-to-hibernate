@@ -134,6 +134,8 @@ public final class OpenJpaPropertyTranslator {
         def(map, existing, "hibernate.order_inserts", "true");
         def(map, existing, "hibernate.order_updates", "true");
         def(map, existing, "hibernate.jdbc.batch_versioned_data", "true");
+        // OpenJPA checks not-null fields at flush, Hibernate at persist(): the compat flush listener checks instead
+        def(map, existing, "hibernate.check_nullability", "false");
         // OpenJPA returns an empty instance for an @Embedded whose columns are all NULL
         def(map, existing, "hibernate.create_empty_composites.enabled", "true");
         // OpenJPA never throws on lazy state outside a transaction
