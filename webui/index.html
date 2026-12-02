@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenJPA → Hibernate</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --panel-2: #f1f3f6; --border: #dde1e7; --text: #1c2330; --muted: #5d6879;
+  --accent: #2f5bd3; --accent-ink: #ffffff; --accent-soft: #e6ecfb;
+  --blocker: #b42318; --blocker-bg: #fdeceb; --manual: #b54708; --manual-bg: #fef3e6;
+  --auto: #1f7a4d; --auto-bg: #e7f5ee; --review: #6941c6; --review-bg: #f1ecfb; --info: #4a5568; --info-bg: #eef0f3;
+  --add-bg: #e6f6ec; --add: #1a6b3c; --del-bg: #fdecec; --del: #a1261b; --hunk: #5d6879;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  --radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151b; --panel: #1a1e26; --panel-2: #222733; --border: #2e3442; --text: #e4e8ef; --muted: #98a2b3;
+    --accent: #7b9cff; --accent-ink: #0f1320; --accent-soft: #232c45;
+    --blocker: #ff8a80; --blocker-bg: #3a1d1c; --manual: #ffb86b; --manual-bg: #3a2a17; --auto: #6fd6a0; --auto-bg: #183126;
+    --review: #c3a8ff; --review-bg: #2a2140; --info: #b8c0cc; --info-bg: #262b35;
+    --add-bg: #15301f; --add: #8fe3ae; --del-bg: #3a1c1c; --del: #ff9e95; --hunk: #98a2b3;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1e26; --panel-2: #222733; --border: #2e3442; --text: #e4e8ef; --muted: #98a2b3;
+  --accent: #7b9cff; --accent-ink: #0f1320; --accent-soft: #232c45;
+  --blocker: #ff8a80; --blocker-bg: #3a1d1c; --manual: #ffb86b; --manual-bg: #3a2a17; --auto: #6fd6a0; --auto-bg: #183126;
+  --review: #c3a8ff; --review-bg: #2a2140; --info: #b8c0cc; --info-bg: #262b35;
+  --add-bg: #15301f; --add: #8fe3ae; --del-bg: #3a1c1c; --del: #ff9e95; --hunk: #98a2b3;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+header .sub { color: var(--muted); font-size: 13px; }
+header .spacer { flex: 1; }
+.layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; padding: 16px 20px; max-width: 1500px; margin: 0 auto; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; padding: 12px 16px; } }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
+.side { padding: 16px; align-self: start; position: sticky; top: 70px; }
+@media (max-width: 900px) { .side { position: static; } }
+.side h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
+label small { font-weight: 400; color: var(--muted); }
+input[type=text], select { width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+input[type=text]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; margin: 8px 0; }
+.check input { margin-top: 3px; }
+button { font: inherit; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); padding: 7px 12px; cursor: pointer; }
+button:hover { background: var(--panel-2); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button.primary:hover { filter: brightness(1.08); }
+button.danger { background: var(--blocker); color: #fff; border-color: var(--blocker); font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.side .row { margin-top: 16px; }
+.side .row button { flex: 1; }
+.recent { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.recent button { font-size: 12px; padding: 2px 8px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); padding: 0 12px; overflow-x: auto; }
+nav.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 11px 12px; color: var(--muted); white-space: nowrap; }
+nav.tabs button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+nav.tabs .count { font-size: 11px; background: var(--panel-2); border-radius: 10px; padding: 1px 7px; margin-left: 4px; }
+.pane { padding: 16px; display: none; }
+.pane.active { display: block; }
+.empty { color: var(--muted); padding: 40px 10px; text-align: center; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; cursor: pointer; background: var(--panel); text-align: left; }
+.stat .n { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stat .l { font-size: 12px; color: var(--muted); }
+.stat.BLOCKER .n { color: var(--blocker); } .stat.MANUAL .n { color: var(--manual); } .stat.AUTO .n { color: var(--auto); }
+.stat.REVIEW .n { color: var(--review); } .stat.INFO .n, .stat.RUNTIME .n { color: var(--info); }
+h3 { font-size: 15px; margin: 22px 0 8px; }
+.steps { margin: 0; padding-left: 20px; } .steps li { margin: 6px 0; }
+.sev { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 10px; letter-spacing: .02em; }
+.sev.BLOCKER { color: var(--blocker); background: var(--blocker-bg); } .sev.MANUAL { color: var(--manual); background: var(--manual-bg); }
+.sev.AUTO { color: var(--auto); background: var(--auto-bg); } .sev.REVIEW { color: var(--review); background: var(--review-bg); }
+.sev.INFO, .sev.RUNTIME { color: var(--info); background: var(--info-bg); } .sev.OK { color: var(--auto); background: var(--auto-bg); }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.chip { font-size: 12px; padding: 4px 10px; border-radius: 14px; }
+.chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
+.filters input[type=text] { flex: 1; min-width: 180px; width: auto; }
+.filters select { width: auto; }
+.finding { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 6px; background: var(--panel); }
+.finding summary { list-style: none; cursor: pointer; padding: 9px 12px; display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px; align-items: start; }
+.finding summary::-webkit-details-marker { display: none; }
+.finding .loc { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+.finding .rule { font-size: 12px; color: var(--muted); }
+.finding .hint { margin-top: 2px; }
+.finding .body { padding: 0 12px 12px 100px; }
+@media (max-width: 600px) { .finding summary { grid-template-columns: 1fr; } .finding .body { padding: 0 12px 12px; } }
+pre, code { font-family: var(--mono); font-size: 12.5px; }
+pre { margin: 0; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow-x: auto; }
+.snip .ln { display: inline-block; width: 42px; color: var(--muted); user-select: none; }
+.snip .hl { background: var(--manual-bg); font-weight: 600; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; }
+td.num { font-variant-numeric: tabular-nums; text-align: right; }
+.tablewrap { overflow-x: auto; }
+.banner { border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; border: 1px solid; }
+.banner.ok { background: var(--auto-bg); border-color: var(--auto); color: var(--auto); }
+.banner.bad { background: var(--blocker-bg); border-color: var(--blocker); color: var(--blocker); }
+.banner.warn { background: var(--manual-bg); border-color: var(--manual); color: var(--manual); }
+.banner.note { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+.diff { padding: 0; }
+.diff span { display: block; padding: 0 10px; white-space: pre; }
+.diff .a { background: var(--add-bg); color: var(--add); } .diff .d { background: var(--del-bg); color: var(--del); }
+.diff .h { color: var(--hunk); background: var(--panel); }
+.file summary { cursor: pointer; padding: 8px 12px; font-family: var(--mono); font-size: 13px; }
+.file { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 6px; background: var(--panel); }
+.file .tag { font-family: system-ui, sans-serif; font-size: 11px; margin-left: 6px; }
+.file pre { border: 0; border-top: 1px solid var(--border); border-radius: 0 0 var(--radius) var(--radius); }
+.muted { color: var(--muted); }
+.problem { font-family: var(--mono); font-size: 12.5px; padding: 6px 10px; border-bottom: 1px solid var(--border); word-break: break-word; }
+.phase { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 10px; background: var(--panel); }
+.phase h4 { margin: 0 0 6px; font-size: 14px; }
+.phase .check { margin: 4px 0; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 6px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+.toast.show { opacity: 1; }
+.spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); max-width: 480px; width: calc(100% - 32px); }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+textarea { width: 100%; min-height: 64px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: 12.5px/1.4 var(--mono); resize: vertical; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; margin: 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); word-break: break-all; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OpenJPA → Hibernate</h1>
+  <span class="sub">Spring Boot 2.7 · Hibernate 5.6 · DB2 LUW</span>
+  <span class="spacer"></span>
+  <span id="status" class="muted"></span>
+  <button id="themeBtn" title="Toggle theme" aria-label="Toggle theme">◐</button>
+</header>
+
+<div class="layout">
+  <aside class="card side">
+    <h2>Project</h2>
+    <label for="project">Project folder (Maven root)</label>
+    <input type="text" id="project" placeholder="C:\dev\my-app" spellcheck="false">
+    <div class="recent" id="recent"></div>
+
+    <label for="jars">Dependency jars folder <small>(optional)</small></label>
+    <input type="text" id="jars" placeholder="C:\dev\my-app\target\deps" spellcheck="false">
+    <label for="jarFilter">Jar name filter <small>(regex, e.g. ^(acme|corp)-)</small></label>
+    <input type="text" id="jarFilter" spellcheck="false">
+
+    <h2 style="margin-top:20px">Options</h2>
+    <label for="upgrades">Library upgrades <small>(one per line: group:artifact=version)</small></label>
+    <textarea id="upgrades" spellcheck="false" placeholder="com.acme:acme-audit=2.0.0"></textarea>
+    <label for="compatPackage">Compat package <small>(optional)</small></label>
+    <input type="text" id="compatPackage" spellcheck="false" placeholder="default: &lt;entity package&gt;.openjpacompat">
+    <label for="compatModule">Compat module folder <small>(optional)</small></label>
+    <input type="text" id="compatModule" spellcheck="false" placeholder="default: module all others depend on">
+    <label class="check"><input type="checkbox" id="enhancement" checked> Build-time enhancement (real classes instead of proxies, like OpenJPA)</label>
+
+    <div class="row">
+      <button class="primary" id="scanBtn">Analyse project</button>
+    </div>
+    <p class="muted" style="font-size:12px;margin:12px 0 0">Analysis and preview only read files. Files are written only by <b>Migrate</b>, with a backup in <code>.openjpa-migration/</code>.</p>
+  </aside>
+
+  <main class="card">
+    <nav class="tabs" role="tablist">
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="findings">Plan <span class="count" id="cFindings">0</span></button>
+      <button data-tab="libs">Libraries <span class="count" id="cLibs">0</span></button>
+      <button data-tab="sql">DB2 checks</button>
+      <button data-tab="apply">Migrate</button>
+      <button data-tab="verify">Verify</button>
+      <button data-tab="plan">Checklist</button>
+    </nav>
+
+    <section class="pane active" id="pane-overview">
+      <div id="overview"><div class="empty">Enter your project folder on the left and click <b>Analyse project</b>.</div></div>
+    </section>
+
+    <section class="pane" id="pane-findings">
+      <div class="filters" id="sevChips"></div>
+      <div class="filters">
+        <input type="text" id="q" placeholder="Filter by file, rule or text…" spellcheck="false">
+        <select id="ruleSel"><option value="">All rules</option></select>
+      </div>
+      <div id="findings"><div class="empty">No analysis yet.</div></div>
+    </section>
+
+    <section class="pane" id="pane-libs">
+      <div id="libs"><div class="empty">Set a dependency jars folder and analyse.<br><br>
+        <code>mvn -q dependency:copy-dependencies "-DoutputDirectory=target/deps" "-DincludeScope=runtime"</code></div></div>
+    </section>
+
+    <section class="pane" id="pane-sql">
+      <div id="sql"><div class="empty">No analysis yet.</div></div>
+    </section>
+
+    <section class="pane" id="pane-apply">
+      <div class="banner note">The preview shows every file <b>migrate</b> will create, change or delete. Nothing is written until you click <b>Migrate</b>. The originals go into a backup zip, and the project should be a clean git working tree.</div>
+      <div class="row"><button class="primary" id="planBtn">Preview migration</button><span id="planMsg" class="muted"></span></div>
+      <div id="plan" style="margin-top:14px"></div>
+    </section>
+
+    <section class="pane" id="pane-verify">
+      <div class="row"><button class="primary" id="verifyBtn">Run verify</button>
+        <label class="check" style="margin:0"><input type="checkbox" id="requireBaseline"> require the OpenJPA baseline (compare)</label></div>
+      <p class="muted">Same check as <code>python migrate_openjpa.py verify .</code> in the pipeline.</p>
+      <div id="verify" style="margin-top:14px"></div>
+    </section>
+
+    <section class="pane" id="pane-plan">
+      <p class="muted" style="margin-top:0">Your progress is saved in this browser, per project folder.</p>
+      <div id="checklist"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="confirmDlg">
+  <h3 style="margin-top:4px">Migrate this project?</h3>
+  <p id="confirmText"></p>
+  <div class="row" style="justify-content:flex-end">
+    <button id="confirmNo">Cancel</button>
+    <button class="danger" id="confirmYes">Migrate</button>
+  </div>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+const SEVS = ["BLOCKER", "REVIEW", "AUTO", "RUNTIME"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("ojm2." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("ojm2." + k, JSON.stringify(v)); } catch {} },
+};
+let scan = null, sevOn = new Set(SEVS), currentPlan = null;
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
+function busy(on, msg) { $("status").innerHTML = on ? `<span class="spinner"></span> ${esc(msg || "Working…")}` : ""; }
+
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": TOKEN }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ error: "Invalid server response" }));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function form() {
+  return { project: $("project").value.trim(), jars: $("jars").value.trim(), jarFilter: $("jarFilter").value.trim(),
+           upgrades: $("upgrades").value, compatPackage: $("compatPackage").value.trim(), compatModule: $("compatModule").value.trim(),
+           enhancement: $("enhancement").checked, requireBaseline: $("requireBaseline").checked };
+}
+function saveForm() {
+  const f = form(); store.set("form", f);
+  if (f.project) { const r = store.get("recent", []).filter(x => x !== f.project); r.unshift(f.project); store.set("recent", r.slice(0, 5)); }
+  renderRecent();
+}
+function loadForm() {
+  const f = store.get("form", null); if (!f) return;
+  for (const k of ["project", "jars", "jarFilter", "upgrades", "compatPackage", "compatModule"]) if (f[k] != null) $(k).value = f[k];
+  $("enhancement").checked = f.enhancement !== false; $("requireBaseline").checked = !!f.requireBaseline;
+}
+function renderRecent() {
+  $("recent").innerHTML = store.get("recent", []).map(p => `<button data-p="${esc(p)}" title="${esc(p)}">${esc(p)}</button>`).join("");
+  $("recent").querySelectorAll("button").forEach(b => b.onclick = () => { $("project").value = b.dataset.p; renderChecklist(); });
+}
+
+function showTab(name) {
+  document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("active", p.id === "pane-" + name));
+  store.set("tab", name);
+}
+document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+/* Analyse */
+async function runScan() {
+  saveForm(); busy(true, "Analysing…"); $("scanBtn").disabled = true;
+  try {
+    scan = await api("/api/scan", form());
+    renderOverview(); renderFindings(); renderLibs(); renderSql(); renderChecklist();
+    $("cFindings").textContent = scan.actions.length; $("cLibs").textContent = scan.jars.length;
+    toast(`Analysis finished: ${scan.changes} file(s) to migrate`);
+  } catch (e) { $("overview").innerHTML = `<div class="banner bad">${esc(e.message)}</div>`; showTab("overview"); }
+  finally { busy(false); $("scanBtn").disabled = false; }
+}
+$("scanBtn").onclick = runScan;
+$("project").addEventListener("keydown", e => { if (e.key === "Enter") runScan(); });
+$("project").addEventListener("change", renderChecklist);
+
+function renderOverview() {
+  const c = scan.counts, libBlock = scan.jars.filter(j => j.verdict === "BLOCKER").length, st = scan.state || {};
+  const cards = SEVS.map(s => s === "BLOCKER"
+    ? `<button class="stat BLOCKER" data-sev="BLOCKER"><div class="n">${c.BLOCKER + libBlock}</div><div class="l">BLOCKER · ${esc(scan.severityDoc.BLOCKER)}${libBlock ? ` (${libBlock} in libraries)` : ""}</div></button>`
+    : `<button class="stat ${s}" data-sev="${s}"><div class="n">${c[s]}</div><div class="l">${s} · ${esc(scan.severityDoc[s])}</div></button>`).join("");
+  const gitBanner = scan.git === "dirty" ? `<div class="banner warn">The git working tree has uncommitted changes. Commit them first so the migration is a single reviewable diff.</div>`
+    : scan.git === "none" ? `<div class="banner warn">Not a git repository. Migrate still makes a backup zip, but git makes reviewing and reverting much easier.</div>` : "";
+  const steps = [];
+  if (libBlock) steps.push(`<b>${libBlock} librar${libBlock === 1 ? "y" : "ies"}</b> need their Hibernate-ready version. Enter them under <i>Library upgrades</i>, then analyse again (see the Libraries tab).`);
+  if (!scan.jars.length) steps.push(`Optional: check internal libraries. Run <code>mvn -q dependency:copy-dependencies "-DoutputDirectory=target/deps"</code> and set the jars folder.`);
+  if (c.BLOCKER) steps.push(`${c.BLOCKER} item(s) cannot be migrated automatically (Plan tab, BLOCKER filter).`);
+  steps.push(scan.migrated && !scan.changes ? `Migration is applied.` : `<b>Migrate</b>: preview ${scan.changes} file change(s) and ${scan.deletions} deletion(s), then write them.`);
+  steps.push(`Build and run your tests. The generated <code>OpenJpaMigrationTest</code> checks schema names, id continuity, all ${st.jpqlCount ?? 0} JPQL strings, and that loading causes no spurious UPDATEs.`);
+  steps.push(`Run <code>python migrate_openjpa.py compare &lt;project&gt;</code> once. It reads every entity with OpenJPA (the old commit) and with Hibernate from the same database and diffs the values, then stores the baseline for the pipeline.`);
+  steps.push(`In the pipeline: <code>python migrate_openjpa.py verify . --require-baseline</code>, then <code>mvn verify</code>.`);
+  $("overview").innerHTML = gitBanner + `
+    <div class="stats">${cards}</div>
+    <h3>Setup</h3>
+    <dl class="kv"><dt>Compat package</dt><dd>${esc(st.compatPackage || "–")}</dd><dt>Compat module</dt><dd>${esc(st.compatModule || "–")}</dd>
+      <dt>Spring Boot apps</dt><dd>${esc((st.appModules || []).map(a => a.module + " (" + a.package + ")").join(", ") || "–")}</dd>
+      <dt>Options</dt><dd>${esc(Object.entries(st.options || {}).map(([k, v]) => k + "=" + v).join(", "))}</dd></dl>
+    <h3>Next steps</h3><ol class="steps">${steps.map(s => `<li>${s}</li>`).join("")}</ol>
+    <p class="muted">Project: <code>${esc(scan.root)}</code></p>`;
+  $("overview").querySelectorAll(".stat").forEach(b => b.onclick = () => { sevOn = new Set([b.dataset.sev]); renderFindings(); showTab("findings"); });
+}
+
+/* Plan / actions */
+function renderFindings() {
+  if (!scan) return;
+  $("sevChips").innerHTML = SEVS.map(s => `<button class="chip ${sevOn.has(s) ? "on" : ""}" data-s="${s}"><span class="sev ${s}">${s}</span> ${scan.counts[s]}</button>`).join("")
+    + `<button class="chip" id="allSev">All</button>`;
+  $("sevChips").querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const s = b.dataset.s; sevOn.has(s) ? sevOn.delete(s) : sevOn.add(s); renderFindings(); });
+  $("allSev").onclick = () => { sevOn = new Set(SEVS); renderFindings(); };
+  const rules = [...new Set(scan.actions.map(f => f.rule))].sort(), cur = $("ruleSel").value;
+  $("ruleSel").innerHTML = `<option value="">All rules</option>` + rules.map(r => `<option ${r === cur ? "selected" : ""}>${esc(r)}</option>`).join("");
+  const q = $("q").value.toLowerCase(), rule = $("ruleSel").value;
+  const list = scan.actions.filter(f => sevOn.has(f.severity) && (!rule || f.rule === rule) &&
+    (!q || (f.file + " " + f.rule + " " + f.message).toLowerCase().includes(q)));
+  if (!list.length) { $("findings").innerHTML = `<div class="empty">Nothing matches the filter.</div>`; return; }
+  const shown = list.slice(0, 600);
+  $("findings").innerHTML = shown.map((f, i) => `
+    <details class="finding" data-i="${i}">
+      <summary><span><span class="sev ${f.severity}">${f.severity}</span></span>
+        <div><div class="loc">${esc(f.file)}:${f.line}</div><div class="rule">${esc(f.rule)}</div><div class="hint">${esc(f.message)}</div></div></summary>
+      <div class="body"><div class="snip"><span class="muted">Loading…</span></div>
+        <div class="row" style="margin-top:8px"><button data-copy="${esc(f.file)}:${f.line}">Copy location</button></div></div>
+    </details>`).join("") + (list.length > shown.length ? `<p class="muted">${list.length - shown.length} more. Narrow the filter to see them.</p>` : "");
+  $("findings").querySelectorAll("details").forEach(d => d.addEventListener("toggle", async () => {
+    if (!d.open || d.dataset.loaded) return; d.dataset.loaded = 1;
+    const f = shown[+d.dataset.i];
+    try {
+      const s = await api("/api/snippet", { project: scan.root, file: f.file, line: f.line });
+      d.querySelector(".snip").innerHTML = "<pre>" + s.lines.map((l, k) => {
+        const n = s.start + k; return `<span class="${n === s.line ? "hl" : ""}"><span class="ln">${n}</span>${esc(l)}</span>`; }).join("\n") + "</pre>";
+    } catch (e) { d.querySelector(".snip").innerHTML = `<span class="muted">${esc(e.message)}</span>`; }
+  }));
+  $("findings").querySelectorAll("[data-copy]").forEach(b => b.onclick = () => copy(b.dataset.copy));
+}
+$("q").addEventListener("input", renderFindings);
+$("ruleSel").addEventListener("change", renderFindings);
+
+/* Libraries */
+function renderLibs() {
+  if (!scan.jars.length) return;
+  const order = { BLOCKER: 0, RUNTIME: 1, OK: 2 };
+  const rows = [...scan.jars].sort((a, b) => order[a.verdict] - order[b.verdict] || a.jar.localeCompare(b.jar));
+  const blockers = rows.filter(r => r.verdict === "BLOCKER").length;
+  $("libs").innerHTML = `
+    <div class="banner ${blockers ? "warn" : "ok"}">${blockers ? `${blockers} jar(s) need their Hibernate-ready version. Add each under <i>Library upgrades</i> (group:artifact=version) and migrate rewrites the poms. Libraries marked OK can stay as they are.` : "No library blocks the switch to Hibernate."}</div>
+    <div class="tablewrap"><table><thead><tr><th>Jar</th><th>Verdict</th><th class="num">Enhanced</th><th class="num">OpenJPA refs</th><th class="num">@Entity</th><th>What to do</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><td><code>${esc(r.jar)}</code></td><td><span class="sev ${r.verdict === "OK" ? "OK" : r.verdict}">${r.verdict}</span></td>
+      <td class="num">${r.enhanced}</td><td class="num">${r.openjpaRefs}</td><td class="num">${r.entities}</td><td>${esc(r.note)}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+/* SQL */
+function renderSql() {
+  $("sql").innerHTML = `<p class="muted" style="margin-top:0">Optional manual checks against a production-like DB2 database. The generated <code>OpenJpaMigrationTest</code> runs the important ones automatically in the pipeline.</p>
+    <pre>${esc(scan.sql)}</pre><div class="row" style="margin-top:8px"><button id="copySql">Copy SQL</button></div>`;
+  $("copySql").onclick = () => copy(scan.sql);
+}
+
+/* Migrate */
+function renderDiff(d) {
+  return d.split("\n").map(l => {
+    const c = l.startsWith("@@") ? "h" : (l.startsWith("+") && !l.startsWith("+++")) ? "a" : (l.startsWith("-") && !l.startsWith("---")) ? "d" : "";
+    return `<span class="${c}">${esc(l) || " "}</span>`; }).join("");
+}
+$("planBtn").onclick = async () => {
+  saveForm(); busy(true, "Building preview…"); $("planBtn").disabled = true;
+  try {
+    currentPlan = await api("/api/plan", form());
+    const p = currentPlan, c = p.counts;
+    if (!p.files.length) { $("plan").innerHTML = `<div class="banner ok">Nothing left to change. The project is fully migrated.</div>`; return; }
+    const by = (s) => p.files.filter(f => f.status === s).length;
+    $("plan").innerHTML = `
+      <div class="stats" style="margin-bottom:12px">
+        <div class="stat AUTO"><div class="n">${by("modified")}</div><div class="l">files modified</div></div>
+        <div class="stat AUTO"><div class="n">${by("new")}</div><div class="l">files added (compat layer, tests)</div></div>
+        <div class="stat REVIEW"><div class="n">${by("deleted")}</div><div class="l">files deleted</div></div>
+        <div class="stat BLOCKER"><div class="n">${p.blockers}</div><div class="l">blockers remaining afterwards</div></div></div>
+      ${p.blockers ? `<div class="banner warn">${p.blockers} item(s) cannot be migrated automatically. Migrating still applies everything else, and verify keeps failing until they are resolved (Plan tab).</div>` : ""}
+      ${p.files.map(f => `<details class="file"><summary>${esc(f.path)}<span class="sev ${f.status === "deleted" ? "BLOCKER" : f.status === "new" ? "AUTO" : "RUNTIME"} tag">${f.status}</span></summary>
+        <pre class="diff">${renderDiff(f.diff)}</pre></details>`).join("")}
+      <div class="row" style="margin-top:12px"><button class="danger" id="writeBtn">Migrate (${p.files.length} files)</button>
+        <span class="muted">Refused if any file changed after this preview.</span></div>`;
+    $("writeBtn").onclick = () => {
+      $("confirmText").innerHTML = `${p.files.length} file(s) in <code>${esc(form().project)}</code> will be written or deleted. The originals go into <code>.openjpa-migration/backup-*.zip</code>.` +
+        (scan && scan.git === "dirty" ? `<br><br><b>Warning:</b> the working tree has uncommitted changes.` : "");
+      $("confirmDlg").showModal();
+    };
+  } catch (e) { $("plan").innerHTML = `<div class="banner bad">${esc(e.message)}</div>`; }
+  finally { busy(false); $("planBtn").disabled = false; }
+};
+$("confirmNo").onclick = () => $("confirmDlg").close();
+$("confirmYes").onclick = async () => {
+  $("confirmDlg").close(); busy(true, "Migrating…");
+  try {
+    const r = await api("/api/apply", { planId: currentPlan.planId });
+    currentPlan = null; toast("Migration written"); await runScan(); showTab("apply");
+    $("plan").innerHTML = `<div class="banner ok">Wrote ${r.written.length} file(s) and deleted ${r.deleted.length}. Backup: <code>${esc(r.backup)}</code>. Review with <code>git diff</code>, then build and test.</div>
+      ${r.blockers ? `<div class="banner warn">${r.blockers} blocker(s) remain (Plan tab).</div>` : ""}<pre>${esc(r.written.concat(r.deleted.map(d => "deleted: " + d)).join("\n"))}</pre>`;
+  } catch (e) { $("plan").innerHTML = `<div class="banner bad">${esc(e.message)}</div>`; }
+  finally { busy(false); }
+};
+
+/* Verify */
+$("verifyBtn").onclick = async () => {
+  saveForm(); busy(true, "Verifying…");
+  try {
+    const r = await api("/api/verify", form());
+    $("verify").innerHTML = r.problems.length
+      ? `<div class="banner bad">${r.problems.length} problem(s). The migration is not complete.</div><div class="card">${r.problems.slice(0, 500).map(p => `<div class="problem">${esc(p)}</div>`).join("")}</div>`
+      : `<div class="banner ok">Migration complete: nothing left to change, no blockers.</div>`;
+  } catch (e) { $("verify").innerHTML = `<div class="banner bad">${esc(e.message)}</div>`; }
+  finally { busy(false); }
+};
+
+/* Checklist */
+const PHASES = [
+  ["1 · Prepare", ["Project is a clean git working tree", "Analyse project + dependency jars", "Library upgrades entered for every BLOCKER library", "No BLOCKER left in the plan"]],
+  ["2 · Migrate", ["Preview reviewed", "Migrate written", "Project builds (mvn verify -DskipTests)"]],
+  ["3 · Prove", ["Tests green incl. OpenJpaMigrationTest against DB2", "compare: 0 differences OpenJPA vs Hibernate", "Baseline snapshot committed", "Pipeline: verify --require-baseline + mvn verify"]],
+  ["4 · Roll out", ["Test stage: E2E/regression suite green", "Logs clean (LazyInitializationException, SQLCODE -530/-803)", "Rolling deployment (ids stay compatible with OpenJPA instances)"]],
+];
+function renderChecklist() {
+  const key = "check:" + ($("project").value.trim() || "_"), state = store.get(key, {});
+  let done = 0, total = 0;
+  $("checklist").innerHTML = PHASES.map(([title, items], pi) => `<div class="phase"><h4>${esc(title)}</h4>${items.map((it, ii) => {
+    total++; const id = pi + "." + ii; if (state[id]) done++;
+    return `<label class="check"><input type="checkbox" data-id="${id}" ${state[id] ? "checked" : ""}> ${esc(it)}</label>`; }).join("")}</div>`).join("")
+    + `<p class="muted">${done} of ${total} done</p>`;
+  $("checklist").querySelectorAll("input").forEach(cb => cb.onchange = () => { state[cb.dataset.id] = cb.checked; store.set(key, state); renderChecklist(); });
+}
+
+async function copy(text) { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Copy failed"); } }
+$("themeBtn").onclick = () => {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "light" : "dark"; store.set("theme", document.documentElement.dataset.theme);
+};
+const th = store.get("theme", null); if (th) document.documentElement.dataset.theme = th;
+loadForm(); renderRecent(); renderChecklist(); showTab(store.get("tab", "overview"));
+</script>
+</body>
+</html>
